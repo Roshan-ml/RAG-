@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RAG Production - PDF Q&A</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>🔥 RAG Production</h1>
+            <p class="subtitle">Upload PDFs and ask questions powered by AI</p>
+        </header>
+
+        <div class="upload-section">
+            <h2>📄 Upload PDFs</h2>
+            <form id="uploadForm">
+                <input type="file" id="fileInput" name="files" accept=".pdf" multiple required>
+                <button type="submit" id="uploadBtn">Upload & Process</button>
+            </form>
+            <div id="uploadStatus" class="status"></div>
+        </div>
+
+        <div class="qa-section">
+            <h2>💬 Ask Questions</h2>
+            <form id="questionForm">
+                <input type="text" id="questionInput" placeholder="Ask a question about your documents..." required>
+                <button type="submit" id="askBtn">Ask</button>
+            </form>
+            <div id="answerContainer">
+                <div id="answer" class="answer"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const uploadForm = document.getElementById('uploadForm');
+        const uploadStatus = document.getElementById('uploadStatus');
+        const uploadBtn = document.getElementById('uploadBtn');
+        const questionForm = document.getElementById('questionForm');
+        const questionInput = document.getElementById('questionInput');
+        const answerDiv = document.getElementById('answer');
+        const askBtn = document.getElementById('askBtn');
+
+        // Handle PDF upload
+        uploadForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            
+            const fileInput = document.getElementById('fileInput');
+            const files = fileInput.files;
+            
+            if (files.length === 0) {
+                uploadStatus.innerHTML = '<span class="error">Please select at least one PDF file</span>';
+                return;
+            }
+
+            const formData = new FormData();
+            for (let file of files) {
+                formData.append('files', file);
+            }
+
+            uploadBtn.disabled = true;
+            uploadStatus.innerHTML = '<span class="loading">Processing PDFs...</span>';
+
+            try {
+                const response = await fetch('/upload', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const data = await response.json();
+
+                if (response.ok) {
+                    uploadStatus.innerHTML = `<span class="success">✓ ${data.message} (${data.chunks} chunks)</span>`;
+                    fileInput.value = '';
+                } else {
+                    uploadStatus.innerHTML = `<span class="error">✗ ${data.error}</span>`;
+                }
+            } catch (error) {
+                uploadStatus.innerHTML = `<span class="error">✗ Upload failed: ${error.message}</span>`;
+            } finally {
+                uploadBtn.disabled = false;
+            }
+        });
+
+        // Handle question asking with streaming
+        questionForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            
+            const question = questionInput.value.trim();
+            
+            if (!question) {
+                return;
+            }
+
+            askBtn.disabled = true;
+            answerDiv.innerHTML = '<span class="loading">Thinking...</span>';
+
+            try {
+                const response = await fetch('/ask', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ question })
+                });
+
+                if (!response.ok) {
+                    const error = await response.json();
+                    answerDiv.innerHTML = `<span class="error">${error.error}</span>`;
+                    askBtn.disabled = false;
+                    return;
+                }
+
+                // Handle streaming response
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+                answerDiv.innerHTML = '';
+
+                while (true) {
+                    const { done, value } = await reader.read();
+                    
+                    if (done) break;
+                    
+                    const chunk = decoder.decode(value);
+                    const lines = chunk.split('\n');
+                    
+                    for (let line of lines) {
+                        if (line.startsWith('data: ')) {
+                            const data = line.substring(6);
+                            if (data === '[DONE]') {
+                                break;
+                            }
+                            answerDiv.innerHTML += data;
+                        }
+                    }
+                }
+
+            } catch (error) {
+                answerDiv.innerHTML = `<span class="error">Error: ${error.message}</span>`;
+            } finally {
+                askBtn.disabled = false;
+            }
+        });
+    </script>
+</body>
+</html>
